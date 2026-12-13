@@ -1,0 +1,33 @@
+# Core Web Framework
+fastapi==0.115.6
+uvicorn[standard]==0.32.1
+pydantic==2.10.3
+pydantic-settings==2.6.1
+python-multipart==0.0.19
+email-validator==2.2.0
+
+# Database & Migrations
+sqlalchemy==2.0.36
+alembic==1.14.0
+pymysql==1.1.1
+cryptography==44.0.0
+
+# Authentication & Security
+PyJWT==2.10.1
+bcrypt==4.2.1
+
+# Vector Store & Embeddings
+chromadb>=1.0.0,<2.0.0
+sentence-transformers==3.3.1
+
+# LLM & Tokenization
+groq==0.13.1
+google-genai>=1.0.0,<2.0.0
+openai>=1.58.0,<2.0.0
+tiktoken==0.8.0
+
+# Testing & Quality
+pytest==8.3.4
+pytest-asyncio==0.24.0
+httpx==0.28.1
+ruff==0.8.3

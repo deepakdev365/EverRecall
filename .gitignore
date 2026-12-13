@@ -1,0 +1,44 @@
+# Environment & Secrets
+.env
+.env.local
+*.env
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Local Databases & Vector Storage
+.local_mysql_data/
+.local_mysql.ini
+chroma_data/
+backend/chroma_data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite3
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Logs, Reports & Internal Docs (kept local, excluded from GitHub repo)
+*.log
+logs/
+output/
+workspace/
+TEST_RESULTS.md
+EVERRECALL_FINAL_DEVELOPMENT_REPORT.md
+EVERRECALL_POC_DEVELOPMENT_REPORT.md
+POC_ARCHITECTURE.md
+LOCAL_SETUP.md
+API_DOCUMENTATION.md
+docs/reports/

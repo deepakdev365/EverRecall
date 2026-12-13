@@ -1,0 +1,64 @@
+name: EverRecall CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  backend-ci:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run Ruff lint
+        run: ruff check app tests
+
+      - name: Run Alembic migrations & Pytest (SQLite)
+        env:
+          SQLITE_PATH: /tmp/everrecall_ci.db
+          CHROMA_PERSIST_DIRECTORY: /tmp/everrecall_ci_chroma
+          EMBEDDING_MODEL_NAME: all-MiniLM-L6-v2
+        run: |
+          alembic upgrade head
+          pytest -v
+
+  frontend-ci:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck & Lint
+        run: |
+          npx tsc --noEmit
+          npm run lint
+
+      - name: Production build
+        run: npm run build
