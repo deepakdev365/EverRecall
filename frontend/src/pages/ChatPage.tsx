@@ -30,6 +30,7 @@ import {
   extractApiError,
   memoryApi,
   providerApi,
+  retrievalApi,
 } from '../services/api';
 import type {
   ChatResponse,
@@ -89,6 +90,13 @@ export function ChatPage() {
   const [extracted, setExtracted] = useState<Memory[]>([]);
   const [pendingConflicts, setPendingConflicts] = useState<Memory[]>([]);
   const [memoriesSentToLlm, setMemoriesSentToLlm] = useState(false);
+  const [retrievedMemoryCount, setRetrievedMemoryCount] = useState(0);
+  const [memoriesIncludedCount, setMemoriesIncludedCount] = useState(0);
+  const [sentMemoryIds, setSentMemoryIds] = useState<string[]>([]);
+  const [answerSource, setAnswerSource] = useState<
+    'persistent_memories' | 'conversation_history' | 'no_memory_context'
+  >('no_memory_context');
+  const [currentConvHistoryIncluded, setCurrentConvHistoryIncluded] = useState(false);
   const [extractionError, setExtractionError] = useState<string | null>(null);
   const [tokenMetrics, setTokenMetrics] = useState<TokenComparisonMetrics | null>(null);
 
@@ -139,16 +147,44 @@ export function ChatPage() {
     setLoadingConv(true);
     setActiveConvId(id);
     try {
-      const detail = await conversationApi.get(id);
+      const [detail, logs] = await Promise.all([
+        conversationApi.get(id),
+        retrievalApi.logs({ conversation_id: id, limit: 1 }).catch(() => []),
+      ]);
       setMessages(detail.messages);
-      setHasAnsweredTurn(false);
-      setRetrieved([]);
-      setReconstructedContext('');
       setExtracted([]);
       setPendingConflicts([]);
-      setMemoriesSentToLlm(false);
       setExtractionError(null);
-      setTokenMetrics(null);
+      if (logs.length > 0) {
+        const latestLog = logs[0];
+        const acceptedItems = (latestLog.retrieved_memories_json || []).filter((m) => m.accepted);
+        const sentItems = acceptedItems.filter((m) => m.included_in_prompt !== false);
+        setHasAnsweredTurn(true);
+        setLastTurnMode('with_everrecall');
+        setLastModelUsed(latestLog.llm_model || '');
+        setRetrieved(acceptedItems);
+        setRetrievedMemoryCount(latestLog.retrieved_count);
+        setMemoriesIncludedCount(sentItems.length);
+        setSentMemoryIds(Array.from(new Set(sentItems.map((m) => m.memory_id))));
+        setMemoriesSentToLlm(sentItems.length > 0);
+        setReconstructedContext(latestLog.reconstructed_context || '');
+        setAnswerSource(sentItems.length > 0 ? 'persistent_memories' : 'no_memory_context');
+        setCurrentConvHistoryIncluded(false);
+        setTokenMetrics(null);
+      } else {
+        const hasAssistant = detail.messages.some((m) => m.role === 'assistant');
+        setHasAnsweredTurn(hasAssistant);
+        setLastTurnMode(hasAssistant ? 'baseline' : 'with_everrecall');
+        setRetrieved([]);
+        setRetrievedMemoryCount(0);
+        setMemoriesIncludedCount(0);
+        setSentMemoryIds([]);
+        setMemoriesSentToLlm(false);
+        setReconstructedContext('');
+        setAnswerSource(hasAssistant ? 'conversation_history' : 'no_memory_context');
+        setCurrentConvHistoryIncluded(hasAssistant);
+        setTokenMetrics(null);
+      }
     } catch (err) {
       setError(extractApiError(err));
     } finally {
@@ -165,6 +201,11 @@ export function ChatPage() {
     setExtracted([]);
     setPendingConflicts([]);
     setMemoriesSentToLlm(false);
+    setRetrievedMemoryCount(0);
+    setMemoriesIncludedCount(0);
+    setSentMemoryIds([]);
+    setAnswerSource('no_memory_context');
+    setCurrentConvHistoryIncluded(false);
     setExtractionError(null);
     setTokenMetrics(null);
     setError('');
@@ -219,6 +260,11 @@ export function ChatPage() {
       setExtracted(res.extracted_memories);
       setPendingConflicts(res.pending_conflicts);
       setMemoriesSentToLlm(res.memories_sent_to_llm);
+      setRetrievedMemoryCount(res.retrieved_memory_count);
+      setMemoriesIncludedCount(res.memories_included_count);
+      setSentMemoryIds(res.sent_memory_ids);
+      setAnswerSource(res.answer_source);
+      setCurrentConvHistoryIncluded(res.current_conversation_history_included);
       setExtractionError(res.extraction_error);
       setTokenMetrics(res.token_comparison);
       setPanelOpen(true);
@@ -585,24 +631,32 @@ export function ChatPage() {
               <div className="flex items-center gap-1.5">
                 <BookmarkCheck className="h-4 w-4 text-blue-700" />
                 <h2 className="text-sm font-semibold text-slate-900">
-                  Memories Used ({retrieved.length})
+                  Memories Used ({memoriesIncludedCount})
                 </h2>
               </div>
-              <Tooltip text="Shows saved memories retrieved for the latest turn, why they matched, similarity score, and whether they were included in the LLM prompt." />
+              <Tooltip text="Shows saved memories retrieved for the latest turn, whether they came from active or historical memory records, similarity score, and exact LLM prompt inclusion." />
             </div>
 
             {hasAnsweredTurn && lastTurnMode === 'with_everrecall' && (
-              <div className="mt-2 flex items-center justify-between text-[11px]">
-                <span className="text-slate-500">Included in LLM prompt:</span>
-                <span
-                  className={`rounded-full px-2 py-0.5 font-medium ${
-                    memoriesSentToLlm
-                      ? 'bg-emerald-50 text-emerald-700'
-                      : 'bg-slate-100 text-slate-600'
-                  }`}
-                >
-                  {memoriesSentToLlm ? 'Yes (compact context)' : 'No (0 relevant memories)'}
-                </span>
+              <div className="mt-2 space-y-1 text-[11px]">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">Retrieved / Sent to LLM:</span>
+                  <span className="font-mono font-medium text-slate-700">
+                    {retrievedMemoryCount} retrieved · {memoriesIncludedCount} sent
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">Included in LLM prompt:</span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 font-medium ${
+                      memoriesSentToLlm
+                        ? 'bg-emerald-50 text-emerald-700'
+                        : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    {memoriesSentToLlm ? 'Yes (verified sent)' : 'No (0 memories sent)'}
+                  </span>
+                </div>
               </div>
             )}
 
@@ -620,41 +674,114 @@ export function ChatPage() {
                 <div className="flex items-start gap-2">
                   <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
                   <span>
-                    No saved memories cleared the relevance threshold for this message, so no memory
-                    context was sent to the AI.
+                    No saved memories cleared the relevance threshold for this message, so 0 memory
+                    records were sent to the AI.
                   </span>
                 </div>
               </div>
             ) : (
               <div className="mt-3 space-y-2.5">
-                {retrieved.map((ev) => (
-                  <div
-                    key={ev.memory_id}
-                    className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs"
-                  >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <CategoryBadge category={ev.category} />
-                      <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">
-                        {formatRelevanceLabel(ev.vector_similarity)} ·{' '}
-                        {Math.round(ev.vector_similarity * 100)}%
-                      </span>
-                    </div>
-                    <p className="mt-2 font-medium text-slate-900">{ev.content}</p>
-                    <p className="mt-1 text-[11px] text-slate-600">{explainRelevance(ev)}</p>
-                    {ev.source_conversation_title && (
-                      <p className="mt-1 text-[11px] text-slate-500">
-                        Source: <span className="font-medium">{ev.source_conversation_title}</span>
-                      </p>
-                    )}
-                    <Link
-                      to={`/memories/${ev.memory_id}/history`}
-                      className="mt-1.5 inline-block text-[11px] font-medium text-blue-700 hover:underline"
-                    >
-                      View history →
-                    </Link>
+                {memoriesIncludedCount === 0 && retrieved.length > 0 && (
+                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-800">
+                    {retrieved.length} memories were retrieved, but 0 fit within the configured
+                    context token budget, so none were sent to the LLM.
                   </div>
-                ))}
+                )}
+                {retrieved.map((ev) => {
+                  const originLabel =
+                    ev.memory_origin === 'historical_version'
+                      ? `Historical v${ev.version_number}`
+                      : ev.memory_origin === 'superseded_memory'
+                        ? `Superseded v${ev.version_number}`
+                        : `Active v${ev.version_number}`;
+                  const wasSent = ev.included_in_prompt ?? true;
+                  return (
+                    <div
+                      key={`${ev.memory_id}-v${ev.version_number}`}
+                      className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <CategoryBadge category={ev.category} />
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                            ev.is_historical
+                              ? 'bg-amber-100 text-amber-800'
+                              : 'bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {originLabel}
+                        </span>
+                        <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">
+                          {formatRelevanceLabel(ev.vector_similarity)} ·{' '}
+                          {Math.round(ev.vector_similarity * 100)}%
+                        </span>
+                      </div>
+                      <p className="mt-2 font-medium text-slate-900">{ev.content}</p>
+                      <p className="mt-1 text-[11px] text-slate-600">{explainRelevance(ev)}</p>
+                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1 text-[11px] text-slate-500">
+                        <span>
+                          Source:{' '}
+                          <span className="font-medium">
+                            {ev.source_conversation_title || 'Saved memory'}
+                          </span>
+                        </span>
+                        <span className={wasSent ? 'text-emerald-700' : 'text-amber-700'}>
+                          {wasSent ? 'Sent to LLM' : 'Truncated by budget'}
+                        </span>
+                      </div>
+                      {ev.recorded_at && (
+                        <p className="mt-0.5 text-[10px] text-slate-400">
+                          Recorded {formatFriendlyDate(ev.recorded_at)}
+                        </p>
+                      )}
+                      <Link
+                        to={`/memories/${ev.memory_id}/history`}
+                        className="mt-1.5 inline-block text-[11px] font-medium text-blue-700 hover:underline"
+                      >
+                        View history →
+                      </Link>
+                    </div>
+                  );
+                })}
               </div>
+            )}
+
+            {hasAnsweredTurn && (
+              <details className="mt-3 border-t border-slate-100 pt-2.5 text-xs">
+                <summary className="cursor-pointer font-medium text-slate-600 hover:text-slate-900">
+                  Provenance Debug View
+                </summary>
+                <div className="mt-2 space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2.5 text-[11px] text-slate-700">
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Answer source:</span>
+                    <span className="font-medium">
+                      {answerSource === 'persistent_memories'
+                        ? 'Persistent Memories (earlier chats)'
+                        : answerSource === 'conversation_history'
+                          ? 'Current Conversation History (baseline)'
+                          : 'No Memory Context Sent'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Current history included:</span>
+                    <span className="font-mono">
+                      {currentConvHistoryIncluded ? 'true' : 'false'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Retrieved / Included:</span>
+                    <span className="font-mono">
+                      {retrievedMemoryCount} / {memoriesIncludedCount}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500">Sent memory IDs:</span>
+                    <p className="mt-0.5 break-all font-mono text-[10px] text-slate-600">
+                      {sentMemoryIds.length > 0 ? sentMemoryIds.join(', ') : 'None'}
+                    </p>
+                  </div>
+                </div>
+              </details>
             )}
 
             {extractionError && (

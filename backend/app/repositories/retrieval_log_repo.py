@@ -13,14 +13,17 @@ class RetrievalLogRepository:
         self.db.flush()
         return log
 
-    def list_for_user(self, user_id: str, limit: int = 50, offset: int = 0) -> list[RetrievalLog]:
-        stmt = (
-            select(RetrievalLog)
-            .where(RetrievalLog.user_id == user_id)
-            .order_by(RetrievalLog.created_at.desc())
-            .offset(offset)
-            .limit(limit)
-        )
+    def list_for_user(
+        self,
+        user_id: str,
+        conversation_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[RetrievalLog]:
+        stmt = select(RetrievalLog).where(RetrievalLog.user_id == user_id)
+        if conversation_id:
+            stmt = stmt.where(RetrievalLog.conversation_id == conversation_id)
+        stmt = stmt.order_by(RetrievalLog.created_at.desc()).offset(offset).limit(limit)
         return list(self.db.scalars(stmt).all())
 
     def get_by_id_for_user(self, log_id: str, user_id: str) -> RetrievalLog | None:

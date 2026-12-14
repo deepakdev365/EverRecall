@@ -100,6 +100,15 @@ class MemoryRepository:
         stmt = select(Memory).where(Memory.user_id == user_id, Memory.status == "active")
         return list(self.db.scalars(stmt).all())
 
+    def list_superseded_for_user(self, user_id: str, limit: int = 100) -> list[Memory]:
+        stmt = (
+            select(Memory)
+            .where(Memory.user_id == user_id, Memory.status == "superseded")
+            .order_by(Memory.updated_at.desc())
+            .limit(limit)
+        )
+        return list(self.db.scalars(stmt).all())
+
     def add_version(
         self,
         memory_id: str,

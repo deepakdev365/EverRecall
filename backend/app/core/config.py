@@ -66,8 +66,8 @@ class Settings(BaseSettings):
     # Google Gemini (accepts GEMINI_API_KEY or GOOGLE_API_KEY)
     gemini_api_key: str = ""
     google_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
-    gemini_models: str = "gemini-2.5-flash,gemini-2.5-pro"
+    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_models: str = "gemini-3.5-flash-lite,gemini-3.8-flash"
 
     # OpenAI
     openai_api_key: str = ""

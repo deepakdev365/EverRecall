@@ -285,3 +285,115 @@ def test_warm_retrieval_performance_under_threshold(client: TestClient):
     assert res.status_code == 200
     assert len(res.json()["results"]) >= 1
     assert elapsed_ms < 1500
+
+
+def test_historical_memory_recall_vs_current_state_and_timeline(
+    client: TestClient, mock_llm: MockLLMProvider
+):
+    """Verify current-state queries see only active latest state while historical queries
+    recall prior memory_versions (Java -> GDScript -> Python) chronologically."""
+    mock_llm.extraction_payload = (
+        '{"memories": [{"category": "learning", "content": "The user is learning Java", '
+        '"importance": 0.9, "confidence": 0.95}]}'
+    )
+    client.post("/api/chat", json={"message": "I am learning Java."})
+
+    mock_llm.extraction_payload = (
+        '{"memories": [{"category": "learning", "content": "The user is learning GDScript", '
+        '"importance": 0.9, "confidence": 0.95}]}'
+    )
+    mock_llm.conflict_payload = (
+        '{"relationship": "update", "reason": "Switched to GDScript", '
+        '"confidence": 0.9, "merged_content": "The user is learning GDScript"}'
+    )
+    client.post("/api/chat", json={"message": "I am learning GDScript now."})
+
+    mock_llm.extraction_payload = (
+        '{"memories": [{"category": "learning", "content": "The user is learning Python", '
+        '"importance": 0.95, "confidence": 0.95}]}'
+    )
+    mock_llm.conflict_payload = (
+        '{"relationship": "update", "reason": "Switched to Python", '
+        '"confidence": 0.95, "merged_content": "The user is learning Python"}'
+    )
+    client.post("/api/chat", json={"message": "I have switched to Python now."})
+
+    # 1. Ordinary current-state query must NOT retrieve superseded historical versions
+    curr = client.post(
+        "/api/memories/search",
+        json={"query": "What language am I currently learning?"},
+    ).json()
+    assert curr["historical_query_detected"] is False
+    assert len(curr["results"]) == 1
+    assert "Python" in curr["results"][0]["content"]
+    assert curr["results"][0]["is_historical"] is False
+
+    # 2. Explicit historical queries must surface Java, GDScript, and Python versions
+    mock_llm.extraction_payload = '{"memories": []}'
+    for hq in [
+        "What was I learning before Python?",
+        "What was I learning before?",
+        "Which languages have I worked with?",
+        "What was my previous programming language?",
+        "Have I changed my programming language recently?",
+    ]:
+        sres = client.post("/api/memories/search", json={"query": hq}).json()
+        assert sres["historical_query_detected"] is True, f"Not detected as historical: {hq}"
+        joined = " | ".join(r["content"] for r in sres["results"])
+        assert "Java" in joined and "GDScript" in joined and "Python" in joined, (
+            f"Missing full timeline for '{hq}': {joined}"
+        )
+        assert any(r["memory_origin"] == "historical_version" for r in sres["results"])
+
+
+def test_chat_telemetry_sent_ids_and_conversation_reload_consistency(
+    client: TestClient, mock_llm: MockLLMProvider
+):
+    """Verify retrieved_memory_count, memories_included_count, sent_memory_ids,
+    answer_source, and persisted retrieval-logs match cleanly across reloads."""
+    m1 = client.post(
+        "/api/memories",
+        json={"category": "learning", "content": "The user is learning Python", "importance": 0.9},
+    ).json()
+
+    mock_llm.extraction_payload = '{"memories": []}'
+    mock_llm.chat_response = "You are learning Python."
+    res = client.post("/api/chat", json={"message": "Which programming language am I learning?"})
+    assert res.status_code == 200
+    body = res.json()
+
+    assert body["retrieved_memory_count"] == len(body["retrieved_memories"]) == 1
+    assert body["memories_included_count"] == 1
+    assert body["sent_memory_ids"] == [m1["id"]]
+    assert body["memories_sent_to_llm"] is True
+    assert body["answer_source"] == "persistent_memories"
+    assert body["current_conversation_history_included"] is False
+    assert body["retrieved_memories"][0]["included_in_prompt"] is True
+    assert body["retrieved_memories"][0]["memory_origin"] == "active_memory"
+
+    # Reloading conversation telemetry from retrieval-logs endpoint matches the turn
+    logs = client.get(
+        "/api/retrieval-logs",
+        params={"conversation_id": body["conversation_id"], "limit": 1},
+    ).json()
+    assert len(logs) == 1
+    assert logs[0]["retrieved_count"] == 1
+    accepted = [item for item in logs[0]["retrieved_memories_json"] if item["accepted"]]
+    assert accepted[0]["memory_id"] == m1["id"]
+    assert accepted[0]["included_in_prompt"] is True
+
+    # Baseline mode sets conversation_history provenance accurately
+    base = client.post(
+        "/api/chat",
+        json={
+            "conversation_id": body["conversation_id"],
+            "message": "Repeat my language",
+            "mode": "baseline",
+        },
+    ).json()
+    assert base["retrieved_memory_count"] == 0
+    assert base["memories_included_count"] == 0
+    assert base["memories_sent_to_llm"] is False
+    assert base["answer_source"] == "conversation_history"
+    assert base["current_conversation_history_included"] is True
+

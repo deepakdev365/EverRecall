@@ -111,10 +111,35 @@ export interface RetrievedMemoryEvidence {
   composite_score: number;
   accepted: boolean;
   filter_reason: string;
+  memory_origin?: 'active_memory' | 'historical_version' | 'superseded_memory';
+  is_historical?: boolean;
+  recorded_at?: string | null;
+  included_in_prompt?: boolean;
   source_conversation_id: string | null;
   source_conversation_title: string | null;
   source_message_id: string | null;
   source_excerpt: string | null;
+}
+
+export interface RetrievalLogItem {
+  id: string;
+  user_id: string;
+  conversation_id: string | null;
+  query: string;
+  top_k: number;
+  similarity_threshold: number;
+  retrieved_count: number;
+  retrieved_memories_json: RetrievedMemoryEvidence[];
+  reconstructed_context: string | null;
+  baseline_input_tokens: number;
+  everrecall_input_tokens: number;
+  context_tokens: number;
+  response_tokens: number;
+  token_reduction_pct: number;
+  retrieval_latency_ms: number;
+  total_latency_ms: number;
+  llm_model: string | null;
+  created_at: string;
 }
 
 export interface TokenComparisonMetrics {
@@ -142,11 +167,16 @@ export interface ChatResponse {
   llm_provider: string;
   llm_model: string;
   retrieval_log_id: string | null;
+  retrieved_memory_count: number;
+  memories_included_count: number;
+  sent_memory_ids: string[];
+  memories_sent_to_llm: boolean;
+  answer_source: 'persistent_memories' | 'conversation_history' | 'no_memory_context';
+  current_conversation_history_included: boolean;
   retrieved_memories: RetrievedMemoryEvidence[];
   reconstructed_context: string;
   extracted_memories: Memory[];
   pending_conflicts: Memory[];
-  memories_sent_to_llm: boolean;
   extraction_error: string | null;
   token_comparison: TokenComparisonMetrics | null;
 }

@@ -24,11 +24,11 @@ Extract ONLY genuinely useful long-term or semi-persistent items across these ca
 - fact (user's name, biographical details, role, location, hardware/environment facts)
 - preference (likes, dislikes, preferred tools/styles)
 - education (degrees, schools, majors, courses)
-- skill (programming languages, frameworks, spoken languages, competencies)
+- skill (programming languages, frameworks, tools, spoken languages, competencies the user knows or has worked with)
 - project (projects being built, maintained, or planned, including their purpose)
 - goal (career, learning, personal objectives)
-- decision (choices or architectural/life decisions made)
-- learning (topics or languages currently being studied)
+- decision (major architectural, career, or life choices — use "learning" instead when switching study/programming languages)
+- learning (topics, programming languages, or courses currently being studied or switched between)
 - temporary (short-term deadlines, travel, current tasks)
 
 Rules:

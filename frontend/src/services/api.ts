@@ -12,6 +12,7 @@ import type {
   MemoryVersionDiff,
   ProvidersListResponse,
   ReproduciblePreset,
+  RetrievalLogItem,
   SyncReconcileResponse,
 } from '../types';
 
@@ -107,6 +108,11 @@ export const chatApi = {
     extract_memories?: boolean;
     compare_baseline?: boolean;
   }) => apiClient.post<ChatResponse>('/chat', payload).then((r) => r.data),
+};
+
+export const retrievalApi = {
+  logs: (params?: { conversation_id?: string; limit?: number }) =>
+    apiClient.get<RetrievalLogItem[]>('/retrieval-logs', { params }).then((r) => r.data),
 };
 
 export const comparisonApi = {

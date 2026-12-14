@@ -28,6 +28,10 @@ class RetrievedMemoryEvidence(BaseModel):
     composite_score: float
     accepted: bool
     filter_reason: str
+    memory_origin: Literal["active_memory", "historical_version", "superseded_memory"] = "active_memory"
+    is_historical: bool = False
+    recorded_at: datetime | None = None
+    included_in_prompt: bool = False
     source_conversation_id: str | None = None
     source_conversation_title: str | None = None
     source_message_id: str | None = None
@@ -39,6 +43,7 @@ class MemorySearchResponse(BaseModel):
     top_k: int
     similarity_threshold: float
     retrieval_latency_ms: float
+    historical_query_detected: bool = False
     results: list[RetrievedMemoryEvidence]
     rejected_candidates: list[RetrievedMemoryEvidence] = []
     reconstructed_context: str
@@ -81,7 +86,14 @@ class ChatResponse(BaseModel):
     llm_provider: str
     llm_model: str
     retrieval_log_id: str | None = None
+    retrieved_memory_count: int = 0
+    memories_included_count: int = 0
+    sent_memory_ids: list[str] = []
     memories_sent_to_llm: bool = False
+    answer_source: Literal["persistent_memories", "conversation_history", "no_memory_context"] = (
+        "no_memory_context"
+    )
+    current_conversation_history_included: bool = False
     retrieved_memories: list[RetrievedMemoryEvidence] = []
     reconstructed_context: str = ""
     extracted_memories: list[MemoryResponse] = []

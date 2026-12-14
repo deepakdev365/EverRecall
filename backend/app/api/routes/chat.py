@@ -24,11 +24,16 @@ def chat(
 
 @router.get("/retrieval-logs", response_model=list[RetrievalLogResponse])
 def list_retrieval_logs(
+    conversation_id: str | None = Query(default=None),
     limit: int = Query(default=30, ge=1, le=100),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    logs = RetrievalLogRepository(db).list_for_user(current_user.id, limit=limit)
+    logs = RetrievalLogRepository(db).list_for_user(
+        current_user.id,
+        conversation_id=conversation_id,
+        limit=limit,
+    )
     return [RetrievalLogResponse.model_validate(log) for log in logs]
 
 

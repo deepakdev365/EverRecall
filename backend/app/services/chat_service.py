@@ -143,7 +143,12 @@ class ChatService:
                 llm_provider=provider.provider_name,
                 llm_model=llm_result.model,
                 retrieval_log_id=None,
+                retrieved_memory_count=0,
+                memories_included_count=0,
+                sent_memory_ids=[],
                 memories_sent_to_llm=False,
+                answer_source="conversation_history",
+                current_conversation_history_included=True,
                 retrieved_memories=[],
                 reconstructed_context="",
                 extracted_memories=[],
@@ -160,12 +165,22 @@ class ChatService:
             top_k=top_k,
             similarity_threshold=threshold,
         )
-        llm_messages, context_block, context_tokens = self.context_builder.build_everrecall_messages(
-            user_query=req.message,
-            memories=search_res.results,
-            max_context_tokens=user.max_context_tokens,
+        llm_messages, context_block, context_tokens, included_keys = (
+            self.context_builder.build_everrecall_messages_with_telemetry(
+                user_query=req.message,
+                memories=search_res.results,
+                max_context_tokens=user.max_context_tokens,
+            )
         )
-        memories_sent = len(search_res.results) > 0
+        included_key_set = set(included_keys)
+        sent_memory_ids: list[str] = []
+        for ev in search_res.results:
+            if (ev.memory_id, ev.version_number) in included_key_set:
+                ev.included_in_prompt = True
+                if ev.memory_id not in sent_memory_ids:
+                    sent_memory_ids.append(ev.memory_id)
+        memories_sent = len(included_keys) > 0
+        answer_source = "persistent_memories" if memories_sent else "no_memory_context"
 
         logger.info(
             "Prepared LLM request with EverRecall context",
@@ -174,7 +189,9 @@ class ChatService:
                     "provider": provider.provider_name,
                     "model": target_model,
                     "memories_sent_to_llm": memories_sent,
+                    "memories_included_count": len(included_keys),
                     "retrieved_ids": [m.memory_id for m in search_res.results],
+                    "sent_memory_ids": sent_memory_ids,
                     "similarities": [m.vector_similarity for m in search_res.results],
                     "context_tokens": context_tokens,
                 }
@@ -243,7 +260,7 @@ class ChatService:
         total_latency_ms = round((time.perf_counter() - total_start) * 1000, 2)
 
         all_candidates_json = [
-            ev.model_dump() for ev in (search_res.results + search_res.rejected_candidates)
+            ev.model_dump(mode="json") for ev in (search_res.results + search_res.rejected_candidates)
         ]
         log = RetrievalLog(
             user_id=user.id,
@@ -306,7 +323,12 @@ class ChatService:
             llm_provider=provider.provider_name,
             llm_model=llm_result.model,
             retrieval_log_id=log.id,
+            retrieved_memory_count=len(search_res.results),
+            memories_included_count=len(included_keys),
+            sent_memory_ids=sent_memory_ids,
             memories_sent_to_llm=memories_sent,
+            answer_source=answer_source,
+            current_conversation_history_included=False,
             retrieved_memories=search_res.results,
             reconstructed_context=context_block,
             extracted_memories=extracted_responses,
