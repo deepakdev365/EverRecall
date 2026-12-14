@@ -83,7 +83,7 @@ export function AppLayout() {
       <div className="border-t border-slate-200 p-3.5 text-xs text-slate-500">
         <p className="font-semibold text-slate-700">Local Single-User POC</p>
         <p className="mt-1 leading-relaxed">
-          Persistent MySQL 8 + ChromaDB memory across Groq, Gemini, and OpenAI.
+          Persistent SQLite + ChromaDB memory across Groq, Gemini, and OpenAI.
         </p>
       </div>
     </div>

@@ -53,6 +53,10 @@ export interface Memory {
   embedding_status: string;
   sync_error: string | null;
   last_synced_at: string | null;
+  source_conversation_id: string | null;
+  source_conversation_title: string | null;
+  source_message_id: string | null;
+  source_excerpt: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -108,6 +112,7 @@ export interface RetrievedMemoryEvidence {
   accepted: boolean;
   filter_reason: string;
   source_conversation_id: string | null;
+  source_conversation_title: string | null;
   source_message_id: string | null;
   source_excerpt: string | null;
 }
@@ -141,12 +146,32 @@ export interface ChatResponse {
   reconstructed_context: string;
   extracted_memories: Memory[];
   pending_conflicts: Memory[];
+  memories_sent_to_llm: boolean;
+  extraction_error: string | null;
   token_comparison: TokenComparisonMetrics | null;
+}
+
+export interface BackfillResponse {
+  conversations_scanned: number;
+  messages_scanned: number;
+  memories_created: number;
+  memories_updated: number;
+  pending_conflicts: number;
+  errors: string[];
+}
+
+export interface SyncReconcileResponse {
+  checked_count: number;
+  reindexed_count: number;
+  deleted_vectors_cleaned: number;
+  failed_count: number;
+  details: string[];
 }
 
 export interface ComparisonRun {
   id: string;
   scenario_name: string;
+  scenario_type: string;
   question: string;
   provider: string;
   model: string;
@@ -171,6 +196,7 @@ export interface ComparisonRun {
   everrecall_response: string;
   input_token_reduction_pct: number;
   total_token_reduction_pct: number;
+  retrieval_success: boolean;
   created_at: string;
 }
 
@@ -182,6 +208,7 @@ export interface HistoricalMessageInput {
 export interface ReproduciblePreset {
   id: string;
   name: string;
+  scenario_type: 'same_conversation' | 'cross_conversation';
   description: string;
   question: string;
   seed_memories: { category: string; content: string; importance: number }[];

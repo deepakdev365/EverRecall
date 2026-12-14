@@ -84,15 +84,28 @@ def get_conversation_service() -> ConversationService:
 def get_comparison_service(
     registry: ProviderRegistry = Depends(get_provider_registry),
     retrieval: RetrievalService = Depends(get_retrieval_service),
+    embeddings: EmbeddingService = Depends(get_embeddings),
+    vectors: VectorStore = Depends(get_vectors),
     reconciler: SyncReconciler = Depends(get_sync_reconciler),
     provenance: ProvenanceService = Depends(get_provenance_service),
 ) -> ComparisonService:
+    fallback_llm = get_llm_provider()
+    extractor = MemoryExtractor(llm_provider=fallback_llm)
+    conflict_resolver = ConflictResolver(
+        llm_provider=fallback_llm,
+        embedding_service=embeddings,
+        vector_store=vectors,
+        sync_reconciler=reconciler,
+        provenance_service=provenance,
+    )
     return ComparisonService(
         provider_registry=registry,
         retrieval_service=retrieval,
         context_builder=ContextBuilder(),
         sync_reconciler=reconciler,
         provenance_service=provenance,
+        extractor=extractor,
+        conflict_resolver=conflict_resolver,
     )
 
 
@@ -103,6 +116,7 @@ def get_chat_service(
     vectors: VectorStore = Depends(get_vectors),
     reconciler: SyncReconciler = Depends(get_sync_reconciler),
     provenance: ProvenanceService = Depends(get_provenance_service),
+    memory_service: MemoryService = Depends(get_memory_service),
 ) -> ChatService:
     fallback_llm = get_llm_provider()
     extractor = MemoryExtractor(llm_provider=fallback_llm)
@@ -119,4 +133,5 @@ def get_chat_service(
         context_builder=ContextBuilder(),
         extractor=extractor,
         conflict_resolver=conflict_resolver,
+        memory_service=memory_service,
     )

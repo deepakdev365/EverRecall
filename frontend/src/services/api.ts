@@ -1,5 +1,6 @@
 import axios from 'axios';
 import type {
+  BackfillResponse,
   ChatResponse,
   ComparisonRun,
   Conversation,
@@ -11,6 +12,7 @@ import type {
   MemoryVersionDiff,
   ProvidersListResponse,
   ReproduciblePreset,
+  SyncReconcileResponse,
 } from '../types';
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
@@ -88,7 +90,9 @@ export const memoryApi = {
     apiClient
       .post<Memory>(`/memories/${id}/resolve-conflict`, { action, reason })
       .then((r) => r.data),
-  reconcileSync: () => apiClient.post('/memories/reconcile-sync').then((r) => r.data),
+  reconcileSync: () => apiClient.post<SyncReconcileResponse>('/memories/reconcile-sync').then((r) => r.data),
+  backfill: (params?: { provider?: string; model?: string }) =>
+    apiClient.post<BackfillResponse>('/memories/backfill', null, { params }).then((r) => r.data),
 };
 
 export const chatApi = {
@@ -111,6 +115,8 @@ export const comparisonApi = {
     apiClient.post<{ preset_id: string; memories_seeded: number }>(`/comparisons/presets/${presetId}/seed`).then((r) => r.data),
   run: (payload: {
     scenario_name: string;
+    scenario_type?: 'same_conversation' | 'cross_conversation';
+    preset_id?: string;
     question: string;
     provider?: string;
     model?: string;

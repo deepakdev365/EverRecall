@@ -93,8 +93,21 @@ class MemoryResponse(BaseModel):
     embedding_status: str
     sync_error: str | None = None
     last_synced_at: datetime | None = None
+    source_conversation_id: str | None = None
+    source_conversation_title: str | None = None
+    source_message_id: str | None = None
+    source_excerpt: str | None = None
     created_at: datetime
     updated_at: datetime
+
+
+class BackfillResponse(BaseModel):
+    conversations_scanned: int
+    messages_scanned: int
+    memories_created: int
+    memories_updated: int
+    pending_conflicts: int
+    errors: list[str] = []
 
 
 class MemoryVersionResponse(BaseModel):

@@ -31,10 +31,10 @@ Return STRICT JSON:
 
 Guidance:
 - "duplicate": expresses the exact same fact in slightly different words.
-- "update": clearly replaces or evolves the old state (e.g., "learning Java" -> "switched to Python", or project status change).
-- "contradiction": directly conflicts without clear progression, requiring user confirmation.
-- "uncertain": related topic where it is unclear if the new fact replaces or coexists with the old fact.
-- "new": separate, non-conflicting fact that should coexist."""
+- "update": clearly replaces or updates an existing single-valued attribute or current state (e.g., name changed "Bob" -> "Alice now", "learning Java" -> "switched to Python", project status updated, or explicit correction). Use high confidence (>= 0.85) for clear current-state replacements.
+- "contradiction": incompatible claims where it is genuinely unclear which one the user intends as current.
+- "uncertain": ambiguous overlap where user confirmation is safer.
+- "new": separate, non-conflicting fact that should coexist (e.g., user's name vs user's school)."""
 
 
 def _parse_conflict_json(raw_text: str) -> ConflictAnalysisOutput | None:
@@ -59,12 +59,24 @@ def _heuristic_conflict_check(existing: Memory, candidate: ExtractedMemoryItem, 
             confidence=0.92,
         )
 
-    switch_markers = ("switched", "moved to", "instead of", "no longer", "replaced", "upgraded to", "changed to")
+    switch_markers = (
+        "switched", "moved to", "instead of", "no longer", "replaced",
+        "upgraded to", "changed to", "now", "updated to",
+    )
     if any(marker in new_norm for marker in switch_markers) and existing.category == candidate.category:
         return ConflictAnalysisOutput(
             relationship="update",
             reason=f"Detected explicit transition marker in same category '{existing.category}'",
-            confidence=0.82,
+            confidence=0.85,
+            merged_content=candidate.content,
+        )
+
+    # Explicit name replacement heuristic ("The user is named Bob" vs "The user's name is Alice")
+    if ("name" in old_norm and "name" in new_norm) and existing.category == candidate.category:
+        return ConflictAnalysisOutput(
+            relationship="update",
+            reason="Detected updated user name",
+            confidence=0.90,
             merged_content=candidate.content,
         )
 
@@ -165,9 +177,11 @@ class ConflictResolver:
             n_results=5,
         )
 
-        # Find highest-similarity active memory in MySQL (preferring same-category matches)
-        top_existing: Memory | None = None
-        top_similarity = 0.0
+        # Find highest-similarity active memory overall and in the same category
+        best_any: Memory | None = None
+        best_any_sim = 0.0
+        best_same_cat: Memory | None = None
+        best_same_cat_sim = 0.0
         if hits:
             hit_ids = [h["memory_id"] for h in hits]
             active_map = {
@@ -178,22 +192,23 @@ class ConflictResolver:
                 if not mem:
                     continue
                 sim = float(hit["similarity"])
-                # Give same-category active memories a fair comparison window
-                if top_existing is None or sim > top_similarity or (
-                    mem.category == candidate.category
-                    and top_existing.category != candidate.category
-                    and sim >= 0.25
-                ):
-                    if mem.category == candidate.category or sim >= settings.conflict_similarity_threshold:
-                        top_existing = mem
-                        top_similarity = sim
+                if sim > best_any_sim:
+                    best_any = mem
+                    best_any_sim = sim
+                if mem.category == candidate.category and sim > best_same_cat_sim:
+                    best_same_cat = mem
+                    best_same_cat_sim = sim
 
-        should_check_conflict = top_existing is not None and (
-            top_similarity >= settings.conflict_similarity_threshold
-            or (top_existing.category == candidate.category and top_similarity >= 0.25)
-        )
+        top_existing: Memory | None = None
+        top_similarity = 0.0
+        if best_any is not None and best_any_sim >= settings.conflict_similarity_threshold:
+            top_existing = best_any
+            top_similarity = best_any_sim
+        elif best_same_cat is not None and best_same_cat_sim >= 0.25:
+            top_existing = best_same_cat
+            top_similarity = best_same_cat_sim
 
-        if should_check_conflict and top_existing is not None:
+        if top_existing is not None:
             analysis = self._analyze_relationship(
                 top_existing, candidate, top_similarity, llm_provider=llm_provider, model=model
             )

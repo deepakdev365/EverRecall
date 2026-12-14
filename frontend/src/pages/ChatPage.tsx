@@ -88,6 +88,8 @@ export function ChatPage() {
   const [reconstructedContext, setReconstructedContext] = useState('');
   const [extracted, setExtracted] = useState<Memory[]>([]);
   const [pendingConflicts, setPendingConflicts] = useState<Memory[]>([]);
+  const [memoriesSentToLlm, setMemoriesSentToLlm] = useState(false);
+  const [extractionError, setExtractionError] = useState<string | null>(null);
   const [tokenMetrics, setTokenMetrics] = useState<TokenComparisonMetrics | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<Conversation | null>(null);
@@ -144,6 +146,8 @@ export function ChatPage() {
       setReconstructedContext('');
       setExtracted([]);
       setPendingConflicts([]);
+      setMemoriesSentToLlm(false);
+      setExtractionError(null);
       setTokenMetrics(null);
     } catch (err) {
       setError(extractApiError(err));
@@ -160,6 +164,8 @@ export function ChatPage() {
     setReconstructedContext('');
     setExtracted([]);
     setPendingConflicts([]);
+    setMemoriesSentToLlm(false);
+    setExtractionError(null);
     setTokenMetrics(null);
     setError('');
     setStatusMsg('');
@@ -212,6 +218,8 @@ export function ChatPage() {
       setReconstructedContext(res.reconstructed_context);
       setExtracted(res.extracted_memories);
       setPendingConflicts(res.pending_conflicts);
+      setMemoriesSentToLlm(res.memories_sent_to_llm);
+      setExtractionError(res.extraction_error);
       setTokenMetrics(res.token_comparison);
       setPanelOpen(true);
       await loadConversations();
@@ -580,8 +588,23 @@ export function ChatPage() {
                   Memories Used ({retrieved.length})
                 </h2>
               </div>
-              <Tooltip text="Shows saved memories retrieved for the latest turn, why they matched, and their source." />
+              <Tooltip text="Shows saved memories retrieved for the latest turn, why they matched, similarity score, and whether they were included in the LLM prompt." />
             </div>
+
+            {hasAnsweredTurn && lastTurnMode === 'with_everrecall' && (
+              <div className="mt-2 flex items-center justify-between text-[11px]">
+                <span className="text-slate-500">Included in LLM prompt:</span>
+                <span
+                  className={`rounded-full px-2 py-0.5 font-medium ${
+                    memoriesSentToLlm
+                      ? 'bg-emerald-50 text-emerald-700'
+                      : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  {memoriesSentToLlm ? 'Yes (compact context)' : 'No (0 relevant memories)'}
+                </span>
+              </div>
+            )}
 
             {!hasAnsweredTurn ? (
               <p className="mt-2.5 text-xs text-slate-500">
@@ -590,13 +613,16 @@ export function ChatPage() {
             ) : lastTurnMode === 'baseline' ? (
               <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
                 Ran in <strong>Baseline Mode</strong> (without EverRecall). Full conversation
-                history was sent directly.
+                history was sent directly and no saved memories were injected.
               </div>
             ) : retrieved.length === 0 ? (
               <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
                 <div className="flex items-start gap-2">
                   <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
-                  <span>No relevant saved memories matched this query.</span>
+                  <span>
+                    No saved memories cleared the relevance threshold for this message, so no memory
+                    context was sent to the AI.
+                  </span>
                 </div>
               </div>
             ) : (
@@ -609,11 +635,17 @@ export function ChatPage() {
                     <div className="flex items-center justify-between gap-1.5">
                       <CategoryBadge category={ev.category} />
                       <span className="rounded-full bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700">
-                        {formatRelevanceLabel(ev.vector_similarity)}
+                        {formatRelevanceLabel(ev.vector_similarity)} ·{' '}
+                        {Math.round(ev.vector_similarity * 100)}%
                       </span>
                     </div>
                     <p className="mt-2 font-medium text-slate-900">{ev.content}</p>
                     <p className="mt-1 text-[11px] text-slate-600">{explainRelevance(ev)}</p>
+                    {ev.source_conversation_title && (
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        Source: <span className="font-medium">{ev.source_conversation_title}</span>
+                      </p>
+                    )}
                     <Link
                       to={`/memories/${ev.memory_id}/history`}
                       className="mt-1.5 inline-block text-[11px] font-medium text-blue-700 hover:underline"
@@ -622,6 +654,12 @@ export function ChatPage() {
                     </Link>
                   </div>
                 ))}
+              </div>
+            )}
+
+            {extractionError && (
+              <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-800">
+                <strong>Memory extraction notice:</strong> {extractionError}
               </div>
             )}
 

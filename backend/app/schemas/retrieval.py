@@ -29,6 +29,7 @@ class RetrievedMemoryEvidence(BaseModel):
     accepted: bool
     filter_reason: str
     source_conversation_id: str | None = None
+    source_conversation_title: str | None = None
     source_message_id: str | None = None
     source_excerpt: str | None = None
 
@@ -80,9 +81,11 @@ class ChatResponse(BaseModel):
     llm_provider: str
     llm_model: str
     retrieval_log_id: str | None = None
+    memories_sent_to_llm: bool = False
     retrieved_memories: list[RetrievedMemoryEvidence] = []
     reconstructed_context: str = ""
     extracted_memories: list[MemoryResponse] = []
+    extraction_error: str | None = None
     pending_conflicts: list[MemoryResponse] = []
     token_comparison: TokenComparisonMetrics | None = None
 

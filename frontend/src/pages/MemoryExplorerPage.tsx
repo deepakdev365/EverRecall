@@ -8,7 +8,9 @@ import {
   FileText,
   History,
   Plus,
+  RefreshCw,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -61,6 +63,9 @@ export function MemoryExplorerPage() {
   const [sourceTarget, setSourceTarget] = useState<Memory | null>(null);
   const [sources, setSources] = useState<MemorySource[]>([]);
   const [sourcesLoading, setSourcesLoading] = useState(false);
+
+  const [reconciling, setReconciling] = useState(false);
+  const [backfilling, setBackfilling] = useState(false);
 
   const loadMemories = useCallback(async () => {
     setLoading(true);
@@ -183,18 +188,72 @@ export function MemoryExplorerPage() {
     }
   };
 
+  const handleReconcile = async () => {
+    setReconciling(true);
+    setError('');
+    setSuccess('');
+    try {
+      const res = await memoryApi.reconcileSync();
+      setSuccess(
+        `Vector sync checked ${res.checked_count} active memories: ${res.reindexed_count} re-indexed, ${res.deleted_vectors_cleaned} stale vectors removed.`
+      );
+      await loadMemories();
+    } catch (err) {
+      setError(extractApiError(err));
+    } finally {
+      setReconciling(false);
+    }
+  };
+
+  const handleBackfill = async () => {
+    setBackfilling(true);
+    setError('');
+    setSuccess('');
+    try {
+      const res = await memoryApi.backfill();
+      setSuccess(
+        `Scanned ${res.conversations_scanned} conversations (${res.messages_scanned} messages): ${res.memories_created} created, ${res.memories_updated} updated.`
+      );
+      await loadMemories();
+    } catch (err) {
+      setError(extractApiError(err));
+    } finally {
+      setBackfilling(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold text-slate-900">Saved Memories</h1>
           <p className="mt-0.5 text-sm text-slate-500">
-            Browse, search, edit, or delete what EverRecall remembers about you.
+            Browse, search, edit, or delete what EverRecall remembers about you (stored in SQLite + ChromaDB).
           </p>
         </div>
-        <Button onClick={() => setShowCreate(true)} icon={<Plus className="h-4 w-4" />}>
-          Add Memory
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={handleBackfill}
+            loading={backfilling}
+            icon={<Sparkles className="h-3.5 w-3.5" />}
+          >
+            Scan Past Chats
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={handleReconcile}
+            loading={reconciling}
+            icon={<RefreshCw className="h-3.5 w-3.5" />}
+          >
+            Re-index Vectors
+          </Button>
+          <Button onClick={() => setShowCreate(true)} icon={<Plus className="h-4 w-4" />}>
+            Add Memory
+          </Button>
+        </div>
       </div>
 
       {/* Search & Filters */}
@@ -294,6 +353,17 @@ export function MemoryExplorerPage() {
                     <div className="flex flex-wrap items-center gap-2">
                       <CategoryBadge category={m.category} />
                       <StatusBadge status={m.status} />
+                      <span
+                        className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+                          m.embedding_status === 'synced'
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                            : m.embedding_status === 'failed'
+                              ? 'border-red-200 bg-red-50 text-red-700'
+                              : 'border-slate-200 bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        Vector: {m.embedding_status === 'synced' ? 'indexed' : m.embedding_status}
+                      </span>
                     </div>
                     <span
                       className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium ${priority.tone}`}
@@ -305,6 +375,23 @@ export function MemoryExplorerPage() {
                   <p className="mt-3 text-sm font-medium leading-relaxed text-slate-900">
                     {m.content}
                   </p>
+
+                  {(m.source_conversation_title || m.source_excerpt) && (
+                    <div className="mt-2 rounded-lg border border-slate-100 bg-slate-50 px-3 py-1.5 text-[11px] text-slate-600">
+                      {m.source_conversation_title && (
+                        <p>
+                          <span className="font-medium text-slate-700">Conversation:</span>{' '}
+                          {m.source_conversation_title}
+                        </p>
+                      )}
+                      {m.source_excerpt && (
+                        <p className="mt-0.5 truncate text-slate-500" title={m.source_excerpt}>
+                          <span className="font-medium text-slate-700">Message:</span> &ldquo;
+                          {m.source_excerpt}&rdquo;
+                        </p>
+                      )}
+                    </div>
+                  )}
 
                   {m.conflict_reason && (
                     <p className="mt-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-600">

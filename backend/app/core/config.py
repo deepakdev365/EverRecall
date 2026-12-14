@@ -76,12 +76,12 @@ class Settings(BaseSettings):
 
     # Retrieval & Conflict defaults
     default_top_k: int = 5
-    default_similarity_threshold: float = 0.30
+    default_similarity_threshold: float = 0.24
     default_max_context_tokens: int = 1500
     conflict_similarity_threshold: float = 0.55
 
     # Memory Extraction rules
-    extraction_min_message_length: int = 12
+    extraction_min_message_length: int = 5
     extraction_min_importance: float = 0.35
 
     # Rate Limiting

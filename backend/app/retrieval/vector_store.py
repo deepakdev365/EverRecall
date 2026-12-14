@@ -78,6 +78,27 @@ class VectorStore:
             logger.warning("Failed deleting vector %s from ChromaDB: %s", vector_id, exc)
             raise
 
+    def list_user_vector_ids(self, user_id: str) -> dict[str, str]:
+        """Return mapping {memory_id: vector_id} currently indexed in ChromaDB for user_id."""
+        collection = self._get_collection()
+        if collection.count() == 0:
+            return {}
+        data = collection.get(where={"user_id": user_id}, include=["metadatas"])
+        ids = data.get("ids") or []
+        metas = data.get("metadatas") or []
+        mapping: dict[str, str] = {}
+        for idx, vec_id in enumerate(ids):
+            meta = metas[idx] if idx < len(metas) and metas[idx] else {}
+            mem_id = str(meta.get("memory_id") or vec_id.replace("mem_", "", 1))
+            mapping[mem_id] = vec_id
+        return mapping
+
+    def delete_vector_ids(self, vector_ids: list[str]) -> None:
+        if not vector_ids:
+            return
+        collection = self._get_collection()
+        collection.delete(ids=vector_ids)
+
     def query_user_memories(
         self,
         user_id: str,

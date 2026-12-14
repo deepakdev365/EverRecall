@@ -37,7 +37,7 @@ class User(Base):
 
     # User retrieval & memory preferences
     retrieval_top_k: Mapped[int] = mapped_column(Integer, default=5, nullable=False)
-    similarity_threshold: Mapped[float] = mapped_column(Float, default=0.30, nullable=False)
+    similarity_threshold: Mapped[float] = mapped_column(Float, default=0.24, nullable=False)
     max_context_tokens: Mapped[int] = mapped_column(Integer, default=1500, nullable=False)
     auto_extract_memories: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
@@ -269,11 +269,14 @@ class ComparisonRun(Base):
         String(36), ForeignKey("conversations.id", ondelete="SET NULL"), nullable=True
     )
     scenario_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    scenario_type: Mapped[str] = mapped_column(
+        String(32), default="same_conversation", nullable=False
+    )  # same_conversation | cross_conversation
     question: Mapped[str] = mapped_column(Text, nullable=False)
     provider: Mapped[str] = mapped_column(String(64), nullable=False)
     model: Mapped[str] = mapped_column(String(128), nullable=False)
 
-    # Mode A: Without EverRecall (baseline full context)
+    # Mode A: Without EverRecall (baseline full context or zero-history baseline)
     baseline_input_tokens: Mapped[int] = mapped_column(Integer, nullable=False)
     baseline_output_tokens: Mapped[int] = mapped_column(Integer, nullable=False)
     baseline_total_tokens: Mapped[int] = mapped_column(Integer, nullable=False)
@@ -292,6 +295,7 @@ class ComparisonRun(Base):
     everrecall_latency_ms: Mapped[float] = mapped_column(Float, nullable=False)
     everrecall_cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     retrieved_memory_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    retrieval_success: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     reconstructed_context: Mapped[str | None] = mapped_column(Text, nullable=True)
     everrecall_response: Mapped[str] = mapped_column(Text, nullable=False)
 

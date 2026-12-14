@@ -1,19 +1,26 @@
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import BadRequestError, NotFoundError
-from app.models.entities import Memory
+from app.llm.base import BaseLLMProvider
+from app.memory_engine.conflict_resolver import ConflictResolver
+from app.memory_engine.extractor import MemoryExtractor
+from app.models.entities import Memory, MemorySource, User
 from app.provenance.provenance_service import ProvenanceService
+from app.repositories.conversation_repo import ConversationRepository
 from app.repositories.memory_repo import MemoryRepository
 from app.retrieval.sync_reconciler import SyncReconciler
 from app.schemas.memory import (
+    BackfillResponse,
     ConflictResolveRequest,
     MemoryCreateRequest,
+    MemoryResponse,
     MemoryUpdateRequest,
 )
 
 
 class MemoryService:
-    """CRUD, versioned updates, conflict confirmation, and vector sync for memories."""
+    """CRUD, versioned updates, conflict confirmation, backfill, and vector sync for memories."""
 
     def __init__(
         self,
@@ -22,6 +29,37 @@ class MemoryService:
     ) -> None:
         self.sync_reconciler = sync_reconciler
         self.provenance_service = provenance_service
+
+    def to_response(self, db: Session, user_id: str, memory: Memory) -> MemoryResponse:
+        return self.to_responses(db, user_id, [memory])[0]
+
+    def to_responses(
+        self, db: Session, user_id: str, memories: list[Memory]
+    ) -> list[MemoryResponse]:
+        if not memories:
+            return []
+        mem_repo = MemoryRepository(db)
+        conv_repo = ConversationRepository(db)
+        conv_title_cache: dict[str, str] = {}
+        results: list[MemoryResponse] = []
+
+        for mem in memories:
+            sources = mem_repo.list_sources(mem.id)
+            primary = sources[0] if sources else None
+            conv_title = None
+            if primary and primary.conversation_id:
+                if primary.conversation_id not in conv_title_cache:
+                    c = conv_repo.get_by_id_for_user(primary.conversation_id, user_id)
+                    conv_title_cache[primary.conversation_id] = c.title if c else "Deleted conversation"
+                conv_title = conv_title_cache[primary.conversation_id]
+
+            base = MemoryResponse.model_validate(mem)
+            base.source_conversation_id = primary.conversation_id if primary else None
+            base.source_conversation_title = conv_title
+            base.source_message_id = primary.message_id if primary else None
+            base.source_excerpt = primary.source_excerpt if primary else None
+            results.append(base)
+        return results
 
     def create_memory(self, db: Session, user_id: str, req: MemoryCreateRequest) -> Memory:
         repo = MemoryRepository(db)
@@ -139,7 +177,6 @@ class MemoryService:
         db.add(memory)
         db.flush()
 
-        # Attempt immediate vector removal; on failure SyncReconciler marks failed for cleanup
         self.sync_reconciler.sync_memory_now(db, memory)
         db.commit()
 
@@ -179,7 +216,6 @@ class MemoryService:
             db.refresh(pending)
             return pending
 
-        # req.action == "confirm_update"
         if not pending.supersedes_memory_id:
             pending.status = "active"
             db.add(pending)
@@ -220,7 +256,6 @@ class MemoryService:
             change_type="conflict_resolved",
             created_by_user_id=user_id,
         )
-        # Carry provenance from pending memory to the updated target
         pending_sources = repo.list_sources(pending.id)
         for src in pending_sources:
             self.provenance_service.record_source(
@@ -234,7 +269,6 @@ class MemoryService:
                 source_timestamp=src.source_timestamp,
             )
 
-        # Mark temporary pending record superseded so it doesn't clutter active memories
         pending.status = "superseded"
         pending.embedding_status = "deleted"
         db.add(pending)
@@ -244,3 +278,79 @@ class MemoryService:
         db.commit()
         db.refresh(target)
         return target
+
+    def backfill_user_conversations(
+        self,
+        db: Session,
+        user: User,
+        extractor: MemoryExtractor,
+        conflict_resolver: ConflictResolver,
+        llm_provider: BaseLLMProvider,
+        model: str | None = None,
+    ) -> BackfillResponse:
+        """Safely scan historical user messages that have not yet produced a memory source record."""
+        conv_repo = ConversationRepository(db)
+        convs = conv_repo.list_for_user(user.id, limit=200)
+
+        sourced_msg_ids = set(
+            db.scalars(
+                select(MemorySource.message_id).where(
+                    MemorySource.user_id == user.id,
+                    MemorySource.message_id.is_not(None),
+                )
+            ).all()
+        )
+
+        messages_scanned = 0
+        created = 0
+        updated = 0
+        pending = 0
+        errors: list[str] = []
+
+        for conv in convs:
+            msgs = conv_repo.list_messages(conv.id, user.id)
+            for msg in msgs:
+                # Never extract unconfirmed assistant statements
+                if msg.role != "user":
+                    continue
+                if msg.id in sourced_msg_ids:
+                    continue
+                if extractor.should_skip_message(msg.content):
+                    continue
+
+                messages_scanned += 1
+                candidates, err = extractor.extract_with_status(
+                    msg.content, llm_provider=llm_provider, model=model
+                )
+                if err:
+                    errors.append(f"Message {msg.id}: {err}")
+                    continue
+
+                for candidate in candidates:
+                    _, outcome = conflict_resolver.ingest_extracted_memory(
+                        db=db,
+                        user_id=user.id,
+                        candidate=candidate,
+                        conversation_id=conv.id,
+                        message_id=msg.id,
+                        source_excerpt=msg.content,
+                        source_timestamp=msg.created_at,
+                        llm_provider=llm_provider,
+                        model=model,
+                    )
+                    if outcome == "created":
+                        created += 1
+                    elif outcome == "updated":
+                        updated += 1
+                    elif outcome == "pending_confirmation":
+                        pending += 1
+
+        db.commit()
+        return BackfillResponse(
+            conversations_scanned=len(convs),
+            messages_scanned=messages_scanned,
+            memories_created=created,
+            memories_updated=updated,
+            pending_conflicts=pending,
+            errors=errors,
+        )

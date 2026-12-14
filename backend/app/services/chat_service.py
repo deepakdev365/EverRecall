@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.exceptions import NotFoundError
+from app.core.logging import get_logger
 from app.llm.base import LLMMessage
 from app.llm.registry import ProviderRegistry
 from app.llm.token_counter import count_messages_tokens, count_tokens
@@ -16,6 +17,9 @@ from app.repositories.retrieval_log_repo import RetrievalLogRepository
 from app.retrieval.retrieval_service import RetrievalService
 from app.schemas.memory import MemoryResponse
 from app.schemas.retrieval import ChatRequest, ChatResponse, TokenComparisonMetrics
+from app.services.memory_service import MemoryService
+
+logger = get_logger(__name__)
 
 
 class ChatService:
@@ -28,12 +32,14 @@ class ChatService:
         context_builder: ContextBuilder,
         extractor: MemoryExtractor,
         conflict_resolver: ConflictResolver,
+        memory_service: MemoryService,
     ) -> None:
         self.provider_registry = provider_registry
         self.retrieval_service = retrieval_service
         self.context_builder = context_builder
         self.extractor = extractor
         self.conflict_resolver = conflict_resolver
+        self.memory_service = memory_service
 
     def handle_chat(self, db: Session, user: User, req: ChatRequest) -> ChatResponse:
         total_start = time.perf_counter()
@@ -79,7 +85,6 @@ class ChatService:
             else user.similarity_threshold
         )
 
-        # Baseline calculation (full history) for comparison metrics
         baseline_payload = self.context_builder.build_baseline_messages_for_token_comparison(
             historical_messages=prior_dicts,
             current_query=req.message,
@@ -87,7 +92,6 @@ class ChatService:
         estimated_baseline_tokens = count_messages_tokens(baseline_payload)
 
         if req.mode == "baseline":
-            # Mode A: Without EverRecall (send full conversation history directly)
             baseline_llm_msgs = [
                 LLMMessage(role=m["role"], content=m["content"]) for m in baseline_payload
             ]
@@ -139,9 +143,11 @@ class ChatService:
                 llm_provider=provider.provider_name,
                 llm_model=llm_result.model,
                 retrieval_log_id=None,
+                memories_sent_to_llm=False,
                 retrieved_memories=[],
                 reconstructed_context="",
                 extracted_memories=[],
+                extraction_error=None,
                 pending_conflicts=[],
                 token_comparison=token_comparison,
             )
@@ -158,6 +164,21 @@ class ChatService:
             user_query=req.message,
             memories=search_res.results,
             max_context_tokens=user.max_context_tokens,
+        )
+        memories_sent = len(search_res.results) > 0
+
+        logger.info(
+            "Prepared LLM request with EverRecall context",
+            extra={
+                "extra_data": {
+                    "provider": provider.provider_name,
+                    "model": target_model,
+                    "memories_sent_to_llm": memories_sent,
+                    "retrieved_ids": [m.memory_id for m in search_res.results],
+                    "similarities": [m.vector_similarity for m in search_res.results],
+                    "context_tokens": context_tokens,
+                }
+            },
         )
 
         llm_result = provider.complete(
@@ -191,11 +212,12 @@ class ChatService:
         should_extract = (
             req.extract_memories if req.extract_memories is not None else user.auto_extract_memories
         )
-        extracted_responses: list[MemoryResponse] = []
-        pending_conflicts: list[MemoryResponse] = []
+        extracted_models = []
+        pending_models = []
+        extraction_error: str | None = None
 
         if should_extract:
-            candidates = self.extractor.extract(
+            candidates, extraction_error = self.extractor.extract_with_status(
                 req.message,
                 llm_provider=provider,
                 model=target_model,
@@ -213,11 +235,10 @@ class ChatService:
                     model=target_model,
                 )
                 if mem is not None:
-                    mem_resp = MemoryResponse.model_validate(mem)
                     if outcome == "pending_confirmation":
-                        pending_conflicts.append(mem_resp)
+                        pending_models.append(mem)
                     else:
-                        extracted_responses.append(mem_resp)
+                        extracted_models.append(mem)
 
         total_latency_ms = round((time.perf_counter() - total_start) * 1000, 2)
 
@@ -246,6 +267,13 @@ class ChatService:
         db.commit()
         db.refresh(log)
 
+        extracted_responses: list[MemoryResponse] = self.memory_service.to_responses(
+            db, user.id, extracted_models
+        )
+        pending_conflicts: list[MemoryResponse] = self.memory_service.to_responses(
+            db, user.id, pending_models
+        )
+
         token_comparison = (
             TokenComparisonMetrics(
                 baseline_input_tokens=estimated_baseline_tokens,
@@ -262,8 +290,7 @@ class ChatService:
                 retrieved_memory_count=len(search_res.results),
                 methodology_note=(
                     f"EverRecall prompt tokens from {llm_result.usage_source}; baseline full-history "
-                    "estimate uses local tokenization of prior turns. Use Token Comparison for "
-                    "paired live Mode A vs Mode B API measurements."
+                    "estimate uses local tokenization of prior turns."
                 ),
             )
             if req.compare_baseline
@@ -279,9 +306,11 @@ class ChatService:
             llm_provider=provider.provider_name,
             llm_model=llm_result.model,
             retrieval_log_id=log.id,
+            memories_sent_to_llm=memories_sent,
             retrieved_memories=search_res.results,
             reconstructed_context=context_block,
             extracted_memories=extracted_responses,
+            extraction_error=extraction_error,
             pending_conflicts=pending_conflicts,
             token_comparison=token_comparison,
         )

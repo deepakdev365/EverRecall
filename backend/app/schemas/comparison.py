@@ -25,6 +25,8 @@ class HistoricalMessageInput(BaseModel):
 
 class ComparisonRunRequest(BaseModel):
     scenario_name: str = Field(default="Custom Comparison", min_length=1, max_length=200)
+    scenario_type: Literal["same_conversation", "cross_conversation"] = "same_conversation"
+    preset_id: str | None = None
     question: str = Field(min_length=1, max_length=4000)
     provider: str | None = None
     model: str | None = None
@@ -34,21 +36,12 @@ class ComparisonRunRequest(BaseModel):
     similarity_threshold: float | None = Field(default=None, ge=0.0, le=1.0)
 
 
-class ComparisonModeMetrics(BaseModel):
-    input_tokens: int
-    output_tokens: int
-    total_tokens: int
-    usage_source: str
-    latency_ms: float
-    estimated_cost_usd: float | None = None
-    response: str
-
-
 class ComparisonRunResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
     scenario_name: str
+    scenario_type: str
     question: str
     provider: str
     model: str
@@ -69,6 +62,7 @@ class ComparisonRunResponse(BaseModel):
     everrecall_latency_ms: float
     everrecall_cost_usd: float | None = None
     retrieved_memory_count: int
+    retrieval_success: bool
     reconstructed_context: str | None = None
     everrecall_response: str
     input_token_reduction_pct: float
@@ -79,6 +73,7 @@ class ComparisonRunResponse(BaseModel):
 class ReproduciblePresetResponse(BaseModel):
     id: str
     name: str
+    scenario_type: Literal["same_conversation", "cross_conversation"]
     description: str
     question: str
     seed_memories: list[dict]

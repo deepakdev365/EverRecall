@@ -20,6 +20,9 @@ export function TokenComparisonPage() {
 
   const [presets, setPresets] = useState<ReproduciblePreset[]>([]);
   const [selectedPresetId, setSelectedPresetId] = useState('');
+  const [scenarioType, setScenarioType] = useState<'same_conversation' | 'cross_conversation'>(
+    'same_conversation'
+  );
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [sourceMode, setSourceMode] = useState<'preset' | 'conversation'>('preset');
   const [selectedConvId, setSelectedConvId] = useState('');
@@ -71,6 +74,7 @@ export function TokenComparisonPage() {
         setPresets(list);
         if (list.length > 0) {
           setSelectedPresetId(list[0].id);
+          setScenarioType(list[0].scenario_type);
           setScenarioName(list[0].name);
           setQuestion(list[0].question);
         }
@@ -93,6 +97,7 @@ export function TokenComparisonPage() {
     setSelectedPresetId(id);
     const p = presets.find((x) => x.id === id);
     if (p) {
+      setScenarioType(p.scenario_type);
       setScenarioName(p.name);
       setQuestion(p.question);
     }
@@ -106,7 +111,7 @@ export function TokenComparisonPage() {
     try {
       const res = await comparisonApi.seedPreset(selectedPresetId);
       setSuccess(
-        `Prepared preset memories in MySQL + ChromaDB (${res.memories_seeded} new memory records added).`
+        `Prepared preset memories in SQLite + ChromaDB (${res.memories_seeded} new memory records added).`
       );
     } catch (err) {
       setError(extractApiError(err));
@@ -125,6 +130,7 @@ export function TokenComparisonPage() {
         sourceMode === 'conversation'
           ? {
               scenario_name: scenarioName,
+              scenario_type: scenarioType,
               question,
               provider: selectedProvider,
               model: selectedModel || undefined,
@@ -132,6 +138,8 @@ export function TokenComparisonPage() {
             }
           : {
               scenario_name: scenarioName,
+              scenario_type: scenarioType,
+              preset_id: selectedPresetId || undefined,
               question,
               provider: selectedProvider,
               model: selectedModel || undefined,
@@ -255,6 +263,11 @@ export function TokenComparisonPage() {
                   Seed Preset Memories
                 </Button>
               </div>
+              <p className="mt-1 text-xs font-medium text-blue-700">
+                {scenarioType === 'same_conversation'
+                  ? 'Scenario A (Same-Conversation Efficiency): Mode A gets full equivalent conversation history; Mode B gets selectively retrieved memories from that same info.'
+                  : 'Scenario B (Cross-Conversation Memory Demo): Mode A gets zero prior history; Mode B retrieves persistent memories across conversations.'}
+              </p>
               {selectedPreset && (
                 <p className="text-xs text-slate-600">
                   {selectedPreset.description} ({selectedPreset.context_messages.length} baseline
@@ -263,21 +276,42 @@ export function TokenComparisonPage() {
               )}
             </div>
           ) : (
-            <div>
-              <label className="block text-xs font-medium text-slate-700">
-                Select Conversation for Mode A Baseline History
-              </label>
-              <select
-                value={selectedConvId}
-                onChange={(e) => setSelectedConvId(e.target.value)}
-                className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-              >
-                {conversations.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.title} ({c.message_count} messages)
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Select Conversation for Mode A Baseline History
+                </label>
+                <select
+                  value={selectedConvId}
+                  onChange={(e) => setSelectedConvId(e.target.value)}
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  {conversations.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.title} ({c.message_count} messages)
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700">
+                  Benchmark Scenario Type
+                </label>
+                <select
+                  value={scenarioType}
+                  onChange={(e) =>
+                    setScenarioType(e.target.value as 'same_conversation' | 'cross_conversation')
+                  }
+                  className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  <option value="same_conversation">
+                    Scenario A · Same-Conversation Efficiency (Mode A gets conversation history)
                   </option>
-                ))}
-              </select>
+                  <option value="cross_conversation">
+                    Scenario B · Cross-Conversation Capability (Mode A gets zero prior history)
+                  </option>
+                </select>
+              </div>
             </div>
           )}
 
@@ -315,6 +349,25 @@ export function TokenComparisonPage() {
       {/* Latest Run Side-by-Side Results */}
       {latestRun && (
         <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs">
+            <span className="font-medium text-slate-700">
+              {latestRun.scenario_type === 'cross_conversation'
+                ? 'Scenario B: Cross-Conversation Memory Capability Demo (Mode A had zero prior context; token delta reflects capability difference)'
+                : 'Scenario A: Fair Same-Conversation Efficiency Comparison (both modes received equivalent source information)'}
+            </span>
+            <span
+              className={`rounded-full px-2.5 py-0.5 font-medium ${
+                latestRun.retrieval_success
+                  ? 'bg-emerald-50 text-emerald-700'
+                  : 'bg-amber-50 text-amber-800'
+              }`}
+            >
+              {latestRun.retrieval_success
+                ? `Retrieval succeeded (${latestRun.retrieved_memory_count} memories)`
+                : 'Retrieval returned 0 memories (benchmark flagged)'}
+            </span>
+          </div>
+
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <Card className="p-4">
               <div className="flex items-center gap-1 text-xs font-medium text-slate-500">
@@ -462,6 +515,8 @@ export function TokenComparisonPage() {
               <thead className="bg-slate-50 font-semibold uppercase text-slate-500">
                 <tr>
                   <th className="px-3 py-2.5">Scenario</th>
+                  <th className="px-3 py-2.5">Type</th>
+                  <th className="px-3 py-2.5">Retrieval</th>
                   <th className="px-3 py-2.5">Provider / Model</th>
                   <th className="px-3 py-2.5">Baseline (In / Tot)</th>
                   <th className="px-3 py-2.5">EverRecall (In / Tot)</th>
@@ -481,6 +536,20 @@ export function TokenComparisonPage() {
                   >
                     <td className="max-w-xs truncate px-3 py-2.5 font-medium text-slate-900">
                       {r.scenario_name}
+                    </td>
+                    <td className="px-3 py-2.5 text-slate-600">
+                      {r.scenario_type === 'cross_conversation' ? 'Cross-Conv Demo' : 'Fair Efficiency'}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                          r.retrieval_success
+                            ? 'bg-emerald-50 text-emerald-700'
+                            : 'bg-amber-50 text-amber-800'
+                        }`}
+                      >
+                        {r.retrieval_success ? `${r.retrieved_memory_count} hits` : '0 hits'}
+                      </span>
                     </td>
                     <td className="px-3 py-2.5">
                       {r.provider} · {r.model}

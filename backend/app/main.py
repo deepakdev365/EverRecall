@@ -9,6 +9,7 @@ from app.core.config import get_settings
 from app.core.logging import configure_logging, get_logger
 from app.core.rate_limit import rate_limit_dependency
 from app.database.session import Base, check_database_health, engine
+from app.retrieval.embeddings import get_embedding_service
 from app.retrieval.vector_store import get_vector_store
 
 settings = get_settings()
@@ -20,6 +21,11 @@ logger = get_logger(__name__)
 async def lifespan(_app: FastAPI):
     if engine.dialect.name == "sqlite":
         Base.metadata.create_all(bind=engine)
+    try:
+        load_ms = get_embedding_service().preload()
+        logger.info("Embedding model preloaded at startup in %.1f ms", load_ms)
+    except Exception as exc:
+        logger.warning("Embedding preload skipped at startup: %s", exc)
     yield
 
 

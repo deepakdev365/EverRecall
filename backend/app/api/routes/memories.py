@@ -3,18 +3,28 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import (
     get_current_user,
+    get_embeddings,
     get_memory_service,
     get_provenance_service,
+    get_provider_registry,
     get_retrieval_service,
     get_sync_reconciler,
+    get_vectors,
     get_versioning_service,
 )
+from app.core.exceptions import ExternalServiceError
 from app.database.session import get_db
+from app.llm.registry import ProviderRegistry
+from app.memory_engine.conflict_resolver import ConflictResolver
+from app.memory_engine.extractor import MemoryExtractor
 from app.models.entities import User
 from app.provenance.provenance_service import ProvenanceService
+from app.retrieval.embeddings import EmbeddingService
 from app.retrieval.retrieval_service import RetrievalService
 from app.retrieval.sync_reconciler import SyncReconciler
+from app.retrieval.vector_store import VectorStore
 from app.schemas.memory import (
+    BackfillResponse,
     ConflictResolveRequest,
     MemoryCreateRequest,
     MemoryResponse,
@@ -43,7 +53,7 @@ def create_memory(
     service: MemoryService = Depends(get_memory_service),
 ):
     mem = service.create_memory(db, current_user.id, req)
-    return MemoryResponse.model_validate(mem)
+    return service.to_response(db, current_user.id, mem)
 
 
 @router.get("", response_model=list[MemoryResponse])
@@ -62,7 +72,7 @@ def list_memories(
         status=status_filter,
         search_text=q,
     )
-    return [MemoryResponse.model_validate(m) for m in memories]
+    return service.to_responses(db, current_user.id, memories)
 
 
 @router.post("/search", response_model=MemorySearchResponse)
@@ -97,6 +107,43 @@ def reconcile_sync(
     return reconciler.reconcile_user_memories(db, current_user.id)
 
 
+@router.post("/backfill", response_model=BackfillResponse)
+def backfill_memories(
+    provider: str | None = Query(default=None),
+    model: str | None = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    registry: ProviderRegistry = Depends(get_provider_registry),
+    service: MemoryService = Depends(get_memory_service),
+    embeddings: EmbeddingService = Depends(get_embeddings),
+    vectors: VectorStore = Depends(get_vectors),
+    reconciler: SyncReconciler = Depends(get_sync_reconciler),
+    provenance: ProvenanceService = Depends(get_provenance_service),
+):
+    resolved = registry.resolve_first_available_for_extraction(provider, model)
+    if resolved is None:
+        raise ExternalServiceError(
+            "No configured LLM provider available for conversation backfill. Configure an API key in .env."
+        )
+    llm_provider, target_model = resolved
+    extractor = MemoryExtractor(llm_provider=llm_provider)
+    conflict_resolver = ConflictResolver(
+        llm_provider=llm_provider,
+        embedding_service=embeddings,
+        vector_store=vectors,
+        sync_reconciler=reconciler,
+        provenance_service=provenance,
+    )
+    return service.backfill_user_conversations(
+        db=db,
+        user=current_user,
+        extractor=extractor,
+        conflict_resolver=conflict_resolver,
+        llm_provider=llm_provider,
+        model=target_model,
+    )
+
+
 @router.get("/{memory_id}", response_model=MemoryResponse)
 def get_memory(
     memory_id: str,
@@ -104,7 +151,8 @@ def get_memory(
     db: Session = Depends(get_db),
     service: MemoryService = Depends(get_memory_service),
 ):
-    return MemoryResponse.model_validate(service.get_memory(db, current_user.id, memory_id))
+    mem = service.get_memory(db, current_user.id, memory_id)
+    return service.to_response(db, current_user.id, mem)
 
 
 @router.put("/{memory_id}", response_model=MemoryResponse)
@@ -115,7 +163,8 @@ def update_memory(
     db: Session = Depends(get_db),
     service: MemoryService = Depends(get_memory_service),
 ):
-    return MemoryResponse.model_validate(service.update_memory(db, current_user.id, memory_id, req))
+    mem = service.update_memory(db, current_user.id, memory_id, req)
+    return service.to_response(db, current_user.id, mem)
 
 
 @router.delete("/{memory_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -171,6 +220,7 @@ def restore_version(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     versioning: VersioningService = Depends(get_versioning_service),
+    service: MemoryService = Depends(get_memory_service),
 ):
     mem = versioning.restore_version(
         db=db,
@@ -179,7 +229,7 @@ def restore_version(
         target_version_number=req.target_version_number,
         reason=req.reason,
     )
-    return MemoryResponse.model_validate(mem)
+    return service.to_response(db, current_user.id, mem)
 
 
 @router.get("/{memory_id}/sources", response_model=list[MemorySourceResponse])
@@ -201,4 +251,4 @@ def resolve_conflict(
     service: MemoryService = Depends(get_memory_service),
 ):
     mem = service.resolve_conflict(db, current_user.id, memory_id, req)
-    return MemoryResponse.model_validate(mem)
+    return service.to_response(db, current_user.id, mem)
